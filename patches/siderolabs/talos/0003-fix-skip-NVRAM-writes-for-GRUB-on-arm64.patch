@@ -1,22 +1,25 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 0ce76b5862b4b1196c8857a9d0268b9a8020a07d Mon Sep 17 00:00:00 2001
 From: DMaxter <daniel_matos@outlook.pt>
-Date: Thu, 24 Dec 2026 14:14:54 +0000
-Subject: [PATCH 3/4] fix: skip NVRAM writes for GRUB on arm64
+Date: Wed, 23 Dec 2026 17:36:09 +0000
+Subject: [PATCH 3/5] fix: skip NVRAM writes for GRUB on arm64
 
 ---
  .../machined/pkg/runtime/v1alpha1/bootloader/grub/install.go    | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
-index 359119832..d0af22d98 100644
+index 04336eee9..9f5a7a1f7 100644
 --- a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
 +++ b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
-@@ -321,7 +321,7 @@ func (c *Config) runGrubInstall(ctx context.Context, opts options.InstallOptions
- 			args = append(args, "--efi-directory="+filepath.Join(opts.MountPrefix, constants.EFIMountPoint))
- 		}
+@@ -339,7 +339,7 @@ func (c *Config) runGrubInstall(ctx context.Context, opts options.InstallOptions
+ 				args = append(args, "--efi-directory="+filepath.Join(opts.MountPrefix, constants.EFIMountPoint))
+ 			}
  
--		if opts.ImageMode {
-+		if opts.ImageMode || opts.Arch == arm64 {
- 			args = append(args, "--no-nvram")
- 		}
+-			if opts.ImageMode {
++			if opts.ImageMode || opts.Arch == arm64 {
+ 				args = append(args, "--no-nvram")
+ 			}
  
+-- 
+2.56.1
+

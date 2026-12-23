@@ -1,0 +1,25 @@
+From 02e1a25af3676133b77e3cf4e6b38f036efed666 Mon Sep 17 00:00:00 2001
+From: DMaxter <daniel_matos@outlook.pt>
+Date: Thu, 24 Dec 2026 13:02:25 +0000
+Subject: [PATCH 5/5] fix: correct xor-neon module path
+
+---
+ hack/modules-arm64.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hack/modules-arm64.txt b/hack/modules-arm64.txt
+index 0e7de78c4..93dfcb7bf 100644
+--- a/hack/modules-arm64.txt
++++ b/hack/modules-arm64.txt
+@@ -1,7 +1,7 @@
+ modules.builtin
+ modules.builtin.modinfo
+ modules.order
+-kernel/arch/arm64/lib/xor-neon-arm64.ko
++kernel/arch/arm64/lib/xor-neon.ko
+ kernel/crypto/async_tx/async_memcpy.ko
+ kernel/crypto/async_tx/async_pq.ko
+ kernel/crypto/async_tx/async_raid6_recov.ko
+-- 
+2.56.1
+

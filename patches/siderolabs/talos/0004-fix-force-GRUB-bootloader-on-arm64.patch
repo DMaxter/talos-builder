@@ -1,14 +1,14 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 5d463f255c6a46979dc82fd046ce0e6395828be4 Mon Sep 17 00:00:00 2001
 From: DMaxter <daniel_matos@outlook.pt>
-Date: Thu, 24 Dec 2026 14:14:54 +0000
-Subject: [PATCH 4/4] fix: force GRUB bootloader on arm64
+Date: Wed, 23 Dec 2026 17:36:10 +0000
+Subject: [PATCH 4/5] fix: force GRUB bootloader on arm64
 
 ---
  .../pkg/runtime/v1alpha1/bootloader/bootloader.go | 15 +++++++++++++++
  1 file changed, 15 insertions(+)
 
 diff --git a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/bootloader.go b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/bootloader.go
-index 91b0041bb..8c08511cc 100644
+index 39f79ecf0..4b40bef76 100644
 --- a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/bootloader.go
 +++ b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/bootloader.go
 @@ -8,6 +8,7 @@ package bootloader
@@ -19,7 +19,7 @@ index 91b0041bb..8c08511cc 100644
  
  	"github.com/siderolabs/go-blockdevice/v2/block"
  	"github.com/siderolabs/go-blockdevice/v2/partitioning/gpt"
-@@ -60,6 +61,16 @@ func Probe(disk string, options options.ProbeOptions) (Bootloader, error) {
+@@ -66,6 +67,16 @@ func Probe(disk string, options options.ProbeOptions) (Bootloader, error) {
  		return grubBootloader, nil
  	}
  
@@ -36,7 +36,7 @@ index 91b0041bb..8c08511cc 100644
  	sdbootBootloader, err := sdboot.Probe(disk, options)
  	if err != nil {
  		return nil, err
-@@ -76,6 +87,10 @@ func Probe(disk string, options options.ProbeOptions) (Bootloader, error) {
+@@ -82,6 +93,10 @@ func Probe(disk string, options options.ProbeOptions) (Bootloader, error) {
  
  // NewAuto returns a new bootloader based on auto-detection.
  func NewAuto() Bootloader {
@@ -47,3 +47,6 @@ index 91b0041bb..8c08511cc 100644
  	if sdboot.IsUEFIBoot() {
  		return sdboot.New()
  	}
+-- 
+2.56.1
+
