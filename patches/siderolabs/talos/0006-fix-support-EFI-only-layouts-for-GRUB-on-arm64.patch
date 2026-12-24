@@ -1,0 +1,180 @@
+From f2bdf5f69f11ae3832565190812e63aee389465e Mon Sep 17 00:00:00 2001
+From: DMaxter <daniel_matos@outlook.pt>
+Date: Thu, 24 Dec 2026 19:31:50 +0000
+Subject: [PATCH] fix: support EFI-only layouts for GRUB on arm64
+
+---
+ .../runtime/v1alpha1/bootloader/grub/grub.go  |  4 +++
+ .../v1alpha1/bootloader/grub/install.go       | 29 +++++++++++-----
+ .../v1alpha1/bootloader/grub/upgrade.go       | 33 ++++++++++++++++++-
+ 3 files changed, 56 insertions(+), 10 deletions(-)
+
+diff --git a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/grub.go b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/grub.go
+index b9c76e273..030743659 100644
+--- a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/grub.go
++++ b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/grub.go
+@@ -30,6 +30,10 @@ type Config struct {
+ 	Fallback       BootLabel
+ 	Entries        map[BootLabel]MenuEntry
+ 	AddResetOption bool
++
++	// bootOnEFI stores GRUB's boot directory on the EFI partition for
++	// legacy layouts which do not have a separate BOOT partition.
++	bootOnEFI bool
+ }
+ 
+ // MenuEntry represents a grub menu entry in the grub config file.
+diff --git a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
+index 9f5a7a1f7..fe58bd60e 100644
+--- a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
++++ b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/install.go
+@@ -107,7 +107,16 @@ func (c *Config) Install(opts options.InstallOptions) (*options.InstallResult, e
+ 	}, err
+ }
+ 
+-func (c *Config) generateGrubImage(ctx context.Context, opts options.InstallOptions) error {
++// bootMount returns the mount point holding GRUB's assets and configuration.
++func (c *Config) bootMount(opts options.InstallOptions) string {
++	if c.bootOnEFI {
++		return filepath.Join(opts.MountPrefix, constants.EFIMountPoint)
++	}
++
++	return filepath.Join(opts.MountPrefix, constants.BootMountPoint)
++}
++
++func (c *Config) generateGrubImage(ctx context.Context, opts options.InstallOptions, grubPrefix string) error {
+ 	var copyInstructions []utils.CopyInstruction
+ 
+ 	grubSourceDirectory := "/usr/lib/grub"
+@@ -134,8 +143,6 @@ func (c *Config) generateGrubImage(ctx context.Context, opts options.InstallOpti
+ 		"all_video",
+ 	}
+ 
+-	const grubPrefix = "(hd0,gpt3)/grub" // EFI, BIOS, BOOT
+-
+ 	// in amd64 mode only, install GRUB BIOS mode
+ 	if opts.Arch == "amd64" {
+ 		grub32Modules := []string{
+@@ -228,15 +235,17 @@ func (c *Config) copyAssets(opts options.InstallOptions) error {
+ 
+ 	// if we have a kernel path, assume that the kernel and initramfs are available
+ 	if _, err := os.Stat(opts.BootAssets.KernelPath); err == nil {
++		bootDir := c.bootMount(opts)
++
+ 		if err := utils.CopyFiles(
+ 			opts.Printf,
+ 			utils.SourceDestination(
+ 				opts.BootAssets.KernelPath,
+-				filepath.Join(opts.MountPrefix, constants.BootMountPoint, string(c.Default), constants.KernelAsset),
++				filepath.Join(bootDir, string(c.Default), constants.KernelAsset),
+ 			),
+ 			utils.SourceDestination(
+ 				opts.BootAssets.InitramfsPath,
+-				filepath.Join(opts.MountPrefix, constants.BootMountPoint, string(c.Default), constants.InitramfsAsset),
++				filepath.Join(bootDir, string(c.Default), constants.InitramfsAsset),
+ 			),
+ 		); err != nil {
+ 			return err
+@@ -258,15 +267,17 @@ func (c *Config) copyAssets(opts options.InstallOptions) error {
+ 			}
+ 		}()
+ 
++		bootDir := c.bootMount(opts)
++
+ 		if err := utils.CopyReader(
+ 			opts.Printf,
+ 			utils.ReaderDestination(
+ 				assetInfo.Kernel,
+-				filepath.Join(opts.MountPrefix, constants.BootMountPoint, string(c.Default), constants.KernelAsset),
++				filepath.Join(bootDir, string(c.Default), constants.KernelAsset),
+ 			),
+ 			utils.ReaderDestination(
+ 				assetInfo.Initrd,
+-				filepath.Join(opts.MountPrefix, constants.BootMountPoint, string(c.Default), constants.InitramfsAsset),
++				filepath.Join(bootDir, string(c.Default), constants.InitramfsAsset),
+ 			),
+ 		); err != nil {
+ 			return err
+@@ -292,12 +303,12 @@ func (c *Config) copyAssets(opts options.InstallOptions) error {
+ 		return err
+ 	}
+ 
+-	if err := c.Write(filepath.Join(opts.MountPrefix, ConfigPath), opts.Printf); err != nil {
++	if err := c.Write(filepath.Join(c.bootMount(opts), "grub", "grub.cfg"), opts.Printf); err != nil {
+ 		return err
+ 	}
+ 
+ 	if opts.ImageMode {
+-		return c.generateGrubImage(context.Background(), opts)
++		return c.generateGrubImage(context.Background(), opts, "(hd0,gpt3)/grub") // EFI, BIOS, BOOT
+ 	}
+ 
+ 	return nil
+diff --git a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/upgrade.go b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/upgrade.go
+index 63b048fc4..4b298404f 100644
+--- a/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/upgrade.go
++++ b/internal/app/machined/pkg/runtime/v1alpha1/bootloader/grub/upgrade.go
+@@ -6,6 +6,7 @@ package grub
+ 
+ import (
+ 	"context"
++	"fmt"
+ 	"path/filepath"
+ 
+ 	"github.com/siderolabs/go-blockdevice/v2/blkid"
+@@ -16,6 +17,20 @@ import (
+ 	"github.com/siderolabs/talos/pkg/machinery/constants"
+ )
+ 
++func partitionIndex(opts options.InstallOptions, label string) int {
++	if opts.BlkidInfo == nil {
++		return 0
++	}
++
++	for _, p := range opts.BlkidInfo.Parts {
++		if p.PartitionLabel != nil && *p.PartitionLabel == label {
++			return int(p.PartitionIndex)
++		}
++	}
++
++	return 0
++}
++
+ // Upgrade copies new boot assets and updates grub configuration on an existing installation.
+ func (c *Config) Upgrade(opts options.InstallOptions) (*options.InstallResult, error) {
+ 	mountSpecs := []mount.Spec{
+@@ -55,6 +70,18 @@ func (c *Config) Upgrade(opts options.InstallOptions) (*options.InstallResult, e
+ 		mountSpecs = append(mountSpecs, efiMountSpec)
+ 	}
+ 
++	// Legacy layouts installed with sd-boot have no BOOT partition. Store
++	// GRUB's boot assets on the EFI partition instead.
++	efiIndex := partitionIndex(opts, constants.EFIPartitionLabel)
++	bootOnEFI := efiFound && efiIndex > 0 && partitionIndex(opts, constants.BootPartitionLabel) == 0
++
++	if bootOnEFI {
++		c.bootOnEFI = true
++		mountSpecs = []mount.Spec{efiMountSpec}
++
++		opts.Printf("GRUB: BOOT partition not found, using EFI partition for boot assets")
++	}
++
+ 	err := mount.PartitionOp(
+ 		opts.BootDisk,
+ 		mountSpecs,
+@@ -67,7 +94,11 @@ func (c *Config) Upgrade(opts options.InstallOptions) (*options.InstallResult, e
+ 				return err
+ 			}
+ 
+-			if err := c.runGrubInstall(context.Background(), opts, efiFound); err != nil {
++			if bootOnEFI {
++				if err := c.generateGrubImage(context.Background(), opts, fmt.Sprintf("(hd0,gpt%d)/grub", efiIndex)); err != nil {
++					return err
++				}
++			} else if err := c.runGrubInstall(context.Background(), opts, efiFound); err != nil {
+ 				return err
+ 			}
+ 
+-- 
+2.56.1
+

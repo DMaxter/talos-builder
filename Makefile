@@ -19,7 +19,7 @@ TAG ?= $(shell git describe --tags --exact-match)
 
 PKG_REF = 0d77e6485fe37c621b9e4e227678239f5968bcdd
 TALOS_REF =
-SBCOVERLAY_REF = 6291415684546260d6ed4188c3039b34e99ae363
+SBCOVERLAY_REF = 011977a5d46fd3161d93d532ef89966e4da2198f
 
 PKG_REPOSITORY = https://github.com/siderolabs/pkgs.git
 TALOS_REPOSITORY = https://github.com/siderolabs/talos.git
