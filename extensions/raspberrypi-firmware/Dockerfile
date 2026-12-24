@@ -1,6 +1,6 @@
 ARG REGISTRY=ghcr.io
 ARG USERNAME=siderolabs
-ARG VERSION=v1.11.5
+ARG VERSION=v1.14.9
 
 # Import the built kernel
 FROM ${REGISTRY}/${USERNAME}/kernel:${VERSION} AS kernel
@@ -18,15 +18,15 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o wifi-manager .
 
 # Assemble all kernel modules, wpa_supplicant and wifi-manager into the correct directory
 FROM alpine:3 AS builder
-ARG KERNEL_VERSION=6.12.25-talos
+ARG KERNEL_VERSION=6.18.60-talos
 
 RUN apk update && apk add wget ca-certificates wpa_supplicant
 
 RUN mkdir -p /staging/usr/lib/firmware/brcm && \
     cd /staging/usr/lib/firmware/brcm && \
-    wget -O brcmfmac43455-sdio.txt https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/refs/heads/trixie/debian/config/brcm80211/brcm/brcmfmac43455-sdio.txt && \
-    wget -O brcmfmac43455-sdio.clm_blob https://github.com/RPi-Distro/firmware-nonfree/raw/refs/heads/trixie/debian/config/brcm80211/cypress/cyfmac43455-sdio.clm_blob && \
-    wget -O brcmfmac43455-sdio.bin https://github.com/RPi-Distro/firmware-nonfree/raw/refs/heads/trixie/debian/config/brcm80211/cypress/cyfmac43455-sdio-minimal.bin && \
+    wget -O brcmfmac43455-sdio.txt https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/refs/heads/trixie/debian/added-firmware/brcm/brcmfmac43455-sdio.txt && \
+    wget -O brcmfmac43455-sdio.clm_blob https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/refs/heads/trixie/debian/added-firmware/cypress/cyfmac43455-sdio.clm_blob && \
+    wget -O brcmfmac43455-sdio.bin https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/refs/heads/trixie/debian/added-firmware/cypress/cyfmac43455-sdio-minimal.bin && \
     for suffix in "raspberrypi,5-compute-module" "raspberrypi,5-model-b" "raspberrypi,500"; do \
         for ext in .txt .clm_blob .bin; do \
             cp ./brcmfmac43455-sdio${ext} ./brcmfmac43455-sdio.${suffix}${ext}; \
@@ -44,9 +44,9 @@ RUN ldd /sbin/wpa_supplicant | grep "=> /" | awk '{print $3}' | xargs -I {} cp -
 
 COPY wpa_supplicant.yaml /staging/usr/local/etc/containers/wpa_supplicant.yaml
 
-COPY --from=kernel /usr/lib/modules/6.12.25-talos/kernel/net/wireless/ /staging/usr/lib/modules/6.12.25-talos/kernel/net/wireless/
-COPY --from=kernel /usr/lib/modules/6.12.25-talos/kernel/net/mac80211/ /staging/usr/lib/modules/6.12.25-talos/kernel/net/mac80211/
-COPY --from=kernel /usr/lib/modules/6.12.25-talos/kernel/drivers/net/wireless/broadcom/ /staging/usr/lib/modules/6.12.25-talos/kernel/drivers/net/wireless/broadcom/
+COPY --from=kernel /usr/lib/modules/${KERNEL_VERSION}/kernel/net/wireless/ /staging/usr/lib/modules/${KERNEL_VERSION}/kernel/net/wireless/
+COPY --from=kernel /usr/lib/modules/${KERNEL_VERSION}/kernel/net/mac80211/ /staging/usr/lib/modules/${KERNEL_VERSION}/kernel/net/mac80211/
+COPY --from=kernel /usr/lib/modules/${KERNEL_VERSION}/kernel/drivers/net/wireless/broadcom/ /staging/usr/lib/modules/${KERNEL_VERSION}/kernel/drivers/net/wireless/broadcom/
 
 # Copy all artifacts to the final image
 FROM scratch

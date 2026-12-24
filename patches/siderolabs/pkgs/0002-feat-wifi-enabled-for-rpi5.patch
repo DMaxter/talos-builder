@@ -1,0 +1,64 @@
+From 990c543a8949924c98d894962a3270128a7bd48e Mon Sep 17 00:00:00 2001
+From: DMaxter <daniel_matos@outlook.pt>
+Date: Wed, 23 Dec 2026 17:27:42 +0000
+Subject: [PATCH 2/3] feat: wifi enabled for rpi5
+
+---
+ kernel/build/patches/brcmfmac.patch | 15 +++++++++++++++
+ kernel/build/pkg.yaml               | 18 ++++++++++++++++++
+ 2 files changed, 33 insertions(+)
+ create mode 100644 kernel/build/patches/brcmfmac.patch
+
+diff --git a/kernel/build/patches/brcmfmac.patch b/kernel/build/patches/brcmfmac.patch
+new file mode 100644
+index 0000000..8cc8bb1
+--- /dev/null
++++ b/kernel/build/patches/brcmfmac.patch
+@@ -0,0 +1,15 @@
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++@@ -6178,11 +6178,8 @@
++ 	if (event == BRCMF_E_SET_SSID && status == BRCMF_E_STATUS_SUCCESS) {
++ 		brcmf_dbg(CONN, "Processing set ssid\n");
++ 		memcpy(vif->profile.bssid, e->addr, ETH_ALEN);
++-		if (vif->profile.use_fwsup != BRCMF_PROFILE_FWSUP_PSK &&
++-		    vif->profile.use_fwsup != BRCMF_PROFILE_FWSUP_SAE)
++-			return true;
++-
++ 		set_bit(BRCMF_VIF_STATUS_ASSOC_SUCCESS, &vif->sme_state);
+++		return true;
++ 	}
++ 
++ 	if (test_bit(BRCMF_VIF_STATUS_EAP_SUCCESS, &vif->sme_state) &&
+diff --git a/kernel/build/pkg.yaml b/kernel/build/pkg.yaml
+index 40f25d5..de212a9 100644
+--- a/kernel/build/pkg.yaml
++++ b/kernel/build/pkg.yaml
+@@ -13,6 +13,24 @@ steps:
+         cd /src
+         cp -v /pkg/config-${CARCH} .config
+         cp -v /pkg/certs/* certs/
++        ./scripts/config --enable CONFIG_WIRELESS
++        ./scripts/config --enable CONFIG_WLAN
++        ./scripts/config --enable CONFIG_WLAN_VENDOR_BROADCOM
++        ./scripts/config --enable CONFIG_CFG80211_WEXT
++        ./scripts/config --module CONFIG_CFG80211
++        ./scripts/config --module CONFIG_MAC80211
++        ./scripts/config --module CONFIG_BRCMUTIL
++        ./scripts/config --module CONFIG_BRCMFMAC
++        ./scripts/config --enable CONFIG_BRCMFMAC_SDIO
++        ./scripts/config --enable CONFIG_BRCMFMAC_PROTO_MSGBUF
++        ./scripts/config --enable CONFIG_MMC
++        ./scripts/config --enable CONFIG_MMC_BCM2835
++        ./scripts/config --enable CONFIG_CRYPTO_AES
++        ./scripts/config --enable CONFIG_CRYPTO_ECB
++        ./scripts/config --enable CONFIG_CRYPTO_CCM
++        ./scripts/config --enable CONFIG_CRYPTO_GCM
++        ./scripts/config --enable CONFIG_CRYPTO_CMAC
++        ./scripts/config --enable CONFIG_CRYPTO_SHA256
+       - |
+         cd /src
+         for patch in $(find /pkg/patches -type f -name "*.patch" | sort); do
+-- 
+2.56.1
+

@@ -1,0 +1,66 @@
+From f8b902b44af47a4c740a33cac653fa331759d9c7 Mon Sep 17 00:00:00 2001
+From: DMaxter <daniel_matos@outlook.pt>
+Date: Wed, 23 Dec 2026 17:33:24 +0000
+Subject: [PATCH 3/3] feat: support for kernel cross compilation
+
+---
+ Makefile               | 2 ++
+ kernel/build/pkg.yaml  | 6 +++---
+ kernel/kernel/pkg.yaml | 2 +-
+ 3 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index 7b7ff5e..813ebe8 100644
+--- a/Makefile
++++ b/Makefile
+@@ -40,8 +40,10 @@ PROGRESS ?= auto
+ PUSH ?= false
+ CI_ARGS ?=
+ WITH_BUILD_DEBUG ?=
++CROSS_COMPILE ?= false
+ BUILD_ARGS = --build-arg=SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)
+ BUILD_ARGS += --build-arg=GNU_MIRROR_URL="$(GNU_MIRROR_URL)"
++BUILD_ARGS += --build-arg=CROSS_COMPILE="$(CROSS_COMPILE)"
+ COMMON_ARGS = --file=Pkgfile
+ COMMON_ARGS += --provenance=false
+ COMMON_ARGS += --sbom=false
+diff --git a/kernel/build/pkg.yaml b/kernel/build/pkg.yaml
+index de212a9..464bbc6 100644
+--- a/kernel/build/pkg.yaml
++++ b/kernel/build/pkg.yaml
+@@ -5,8 +5,8 @@ dependencies:
+   - stage: kernel-prepare
+ steps:
+   - env:
+-      CARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}amd64{{ else }}unsupported{{ end }}
+-      ARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}x86{{ else }}unsupported{{ end }}
++      CARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}amd64{{ end }}{{ else }}unsupported{{ end }}
++      ARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}x86{{ end }}{{ else }}unsupported{{ end }}
+       LLVM: 1
+     prepare:
+       - |
+@@ -61,7 +61,7 @@ steps:
+ finalize:
+   {{ if .BUILD_ARG_KERNEL_TARGET }}
+   - from: /src/.config
+-    to: config-{{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}amd64{{ else }}unsupported{{ end }}
++    to: config-{{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}amd64{{ end }}{{ else }}unsupported{{ end }}
+   {{ else }}
+   - from: /src
+     to: /src
+diff --git a/kernel/kernel/pkg.yaml b/kernel/kernel/pkg.yaml
+index f2a8e5e..7120ad3 100644
+--- a/kernel/kernel/pkg.yaml
++++ b/kernel/kernel/pkg.yaml
+@@ -6,7 +6,7 @@ dependencies:
+   - stage: kernel-build
+ steps:
+   - env:
+-      ARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}x86_64{{ else }}unsupported{{ end }}
++      ARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}x86_64{{ end }}{{ else }}unsupported{{ end }}
+     install:
+       - |
+         cd /src
+-- 
+2.56.1
+
