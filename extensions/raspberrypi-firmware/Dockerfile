@@ -17,7 +17,7 @@ COPY main.go .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o wifi-manager .
 
 # Assemble all kernel modules, wpa_supplicant and wifi-manager into the correct directory
-FROM alpine:3 AS builder
+FROM alpine:3.25 AS builder
 ARG KERNEL_VERSION=6.18.60-talos
 
 RUN apk update && apk add wget ca-certificates wpa_supplicant
@@ -43,6 +43,7 @@ RUN ldd /sbin/wpa_supplicant | grep "=> /" | awk '{print $3}' | xargs -I {} cp -
     cp /lib/ld-musl-aarch64.so.1 /staging/usr/local/lib/containers/wpa_supplicant/usr/lib
 
 COPY wpa_supplicant.yaml /staging/usr/local/etc/containers/wpa_supplicant.yaml
+COPY brcmfmac.conf /staging/usr/local/lib/modprobe.d/brcmfmac.conf
 
 COPY --from=kernel /usr/lib/modules/${KERNEL_VERSION}/kernel/net/wireless/ /staging/usr/lib/modules/${KERNEL_VERSION}/kernel/net/wireless/
 COPY --from=kernel /usr/lib/modules/${KERNEL_VERSION}/kernel/net/mac80211/ /staging/usr/lib/modules/${KERNEL_VERSION}/kernel/net/mac80211/
