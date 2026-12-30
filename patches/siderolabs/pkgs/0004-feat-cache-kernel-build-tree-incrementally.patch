@@ -1,0 +1,312 @@
+From 598dedc624e4e88fc52a52968474b3c6441934fb Mon Sep 17 00:00:00 2001
+From: DMaxter <daniel_matos@outlook.pt>
+Date: Tue, 29 Dec 2026 00:28:21 +0000
+Subject: [PATCH] feat: cache kernel build tree incrementally
+
+---
+ kernel/build/pkg.yaml                |  30 +++-
+ kernel/build/scripts/kernel-cache.py | 224 +++++++++++++++++++++++++++
+ 2 files changed, 253 insertions(+), 1 deletion(-)
+ create mode 100644 kernel/build/scripts/kernel-cache.py
+
+diff --git a/kernel/build/pkg.yaml b/kernel/build/pkg.yaml
+index 464bbc6..2725538 100644
+--- a/kernel/build/pkg.yaml
++++ b/kernel/build/pkg.yaml
+@@ -8,6 +8,8 @@ steps:
+       CARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}amd64{{ end }}{{ else }}unsupported{{ end }}
+       ARCH: {{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}x86{{ end }}{{ else }}unsupported{{ end }}
+       LLVM: 1
++    cachePaths:
++      - /cache/talos-rpi5-kernel-build
+     prepare:
+       - |
+         cd /src
+@@ -37,6 +39,10 @@ steps:
+           patch -p1 < $patch || (echo "Failed to apply patch $patch" && exit 1)
+           echo "Applied patch $patch"
+         done
++      {{ if not .BUILD_ARG_KERNEL_TARGET }}
++      - |
++        python3 /pkg/scripts/kernel-cache.py manifest /src /kernel-source.manifest
++      {{ end }}
+     build:
+       {{ if .BUILD_ARG_KERNEL_TARGET }}
+       - |
+@@ -50,6 +56,24 @@ steps:
+       - |
+         cd /src
+ 
++        WORKSPACE="/cache/talos-rpi5-kernel-build/${CARCH}-$(uname -m)"
++        BASE_KEY="{{ .linux_version }}-{{ .linux_sha256 }}-{{ .LLVM_IMAGE }}-{{ .TOOLS_REV }}"
++
++        if [[ ! -d "$WORKSPACE/src" || "$(cat "$WORKSPACE/.base-key" 2>/dev/null || true)" != "$BASE_KEY" ]]; then
++          echo "Creating fresh kernel build cache in $WORKSPACE"
++          rm -rf "$WORKSPACE"
++          mkdir -p "$WORKSPACE/src"
++          cp -a /src/. "$WORKSPACE/src/"
++          cp /kernel-source.manifest "$WORKSPACE/.source-manifest.tmp"
++          mv "$WORKSPACE/.source-manifest.tmp" "$WORKSPACE/.source-manifest"
++          printf '%s\n' "$BASE_KEY" > "$WORKSPACE/.base-key"
++        else
++          echo "Syncing kernel source changes into $WORKSPACE"
++          python3 /pkg/scripts/kernel-cache.py sync /src "$WORKSPACE/src" /kernel-source.manifest "$WORKSPACE/.source-manifest"
++        fi
++
++        cd "$WORKSPACE/src"
++
+         make -j $(nproc)
+         make -j $(nproc) modules
+ 
+@@ -57,13 +81,17 @@ steps:
+           echo "Compiling device-tree blobs"
+           make -j $(nproc) DTC_FLAGS=-@ dtbs
+         fi
++
++        rm -rf /built-src
++        mkdir -p /built-src
++        cp -a "$WORKSPACE/src/." /built-src/
+       {{ end }}
+ finalize:
+   {{ if .BUILD_ARG_KERNEL_TARGET }}
+   - from: /src/.config
+     to: config-{{ if eq .ARCH "aarch64"}}arm64{{ else if eq .ARCH "x86_64" }}{{ if eq .BUILD_ARG_CROSS_COMPILE "true" }}arm64{{ else }}amd64{{ end }}{{ else }}unsupported{{ end }}
+   {{ else }}
+-  - from: /src
++  - from: /built-src
+     to: /src
+   - from: /toolchain
+     to: /toolchain
+diff --git a/kernel/build/scripts/kernel-cache.py b/kernel/build/scripts/kernel-cache.py
+new file mode 100644
+index 0000000..ab770be
+--- /dev/null
++++ b/kernel/build/scripts/kernel-cache.py
+@@ -0,0 +1,224 @@
++#!/usr/bin/env python3
++"""Maintain an incremental Linux kernel source/build tree in a cache mount."""
++
++import argparse
++import hashlib
++import json
++import os
++import shutil
++import stat
++
++CHUNK_SIZE = 1024 * 1024
++
++
++def hash_file(path):
++    digest = hashlib.sha256()
++
++    with open(path, "rb") as f:
++        while chunk := f.read(CHUNK_SIZE):
++            digest.update(chunk)
++
++    return digest.hexdigest()
++
++
++def entry_for(path, rel):
++    st = os.lstat(path)
++
++    if stat.S_ISLNK(st.st_mode):
++        target = os.readlink(path)
++
++        return {
++            "p": rel,
++            "t": "l",
++            "h": hashlib.sha256(os.fsencode(target)).hexdigest(),
++            "m": target,
++        }
++
++    if stat.S_ISREG(st.st_mode):
++        return {
++            "p": rel,
++            "t": "f",
++            "h": hash_file(path),
++            "m": stat.S_IMODE(st.st_mode),
++        }
++
++    return None
++
++
++def scan_tree(root):
++    entries = {}
++
++    for dirpath, dirnames, filenames in os.walk(root):
++        dirnames.sort()
++
++        # os.walk() lists symlinks to directories in dirnames without descending
++        # into them (followlinks=False), so record and remove them explicitly.
++        for name in list(dirnames):
++            path = os.path.join(dirpath, name)
++
++            if os.path.islink(path):
++                rel = os.path.relpath(path, root)
++                entry = entry_for(path, rel)
++
++                if entry is not None:
++                    entries[rel] = entry
++
++                dirnames.remove(name)
++
++        for name in sorted(filenames):
++            path = os.path.join(dirpath, name)
++            rel = os.path.relpath(path, root)
++            entry = entry_for(path, rel)
++
++            if entry is not None:
++                entries[rel] = entry
++
++    return entries
++
++
++def load_manifest(path):
++    entries = {}
++
++    try:
++        f = open(path, encoding="utf-8")
++    except FileNotFoundError:
++        return entries
++
++    with f:
++        for line in f:
++            line = line.strip()
++
++            if not line:
++                continue
++
++            entry = json.loads(line)
++            entries[entry["p"]] = entry
++
++    return entries
++
++
++def write_manifest(entries, path):
++    tmp_path = f"{path}.tmp"
++
++    with open(tmp_path, "w", encoding="utf-8") as f:
++        for rel in sorted(entries):
++            f.write(json.dumps(entries[rel], ensure_ascii=True, sort_keys=True, separators=(",", ":")))
++            f.write("\n")
++
++    os.replace(tmp_path, path)
++
++
++def remove_path(path):
++    if not os.path.lexists(path):
++        return
++
++    if os.path.isdir(path) and not os.path.islink(path):
++        shutil.rmtree(path)
++    else:
++        os.unlink(path)
++
++
++def ensure_dir(path):
++    if not path or path == os.path.sep:
++        return
++
++    if os.path.isdir(path) and not os.path.islink(path):
++        return
++
++    remove_path(path)
++    ensure_dir(os.path.dirname(path))
++    os.makedirs(path, exist_ok=True)
++
++
++def cmd_manifest(args):
++    entries = scan_tree(args.source)
++    write_manifest(entries, args.manifest)
++
++    print(f"kernel-cache: hashed {len(entries)} source entries")
++
++
++def cmd_sync(args):
++    new_entries = load_manifest(args.new_manifest)
++    old_entries = load_manifest(args.workspace_manifest)
++
++    updated = 0
++    removed = 0
++    changed_symlinks = []
++
++    # Remove deleted entries first: a path could have changed from a file to a
++    # directory (or vice versa) between two source trees.
++    for rel in sorted(set(old_entries) - set(new_entries)):
++        remove_path(os.path.join(args.dest, rel))
++        removed += 1
++
++    for rel in sorted(new_entries):
++        entry = new_entries[rel]
++        dest = os.path.join(args.dest, rel)
++
++        if old_entries.get(rel) == entry and os.path.lexists(dest):
++            continue
++
++        parent = os.path.dirname(dest)
++
++        if parent:
++            ensure_dir(parent)
++
++        remove_path(dest)
++
++        if entry["t"] == "f":
++            src = os.path.join(args.source, rel)
++
++            shutil.copyfile(src, dest)
++            os.chmod(dest, entry["m"])
++            # Make sure Kbuild notices changed files even when the prepared
++            # source tree has an older timestamp (for example after reverting
++            # a patch back to the pristine tarball version).
++            os.utime(dest, None)
++        elif entry["t"] == "l":
++            os.symlink(entry["m"], dest)
++            changed_symlinks.append(rel)
++
++        updated += 1
++
++    # If a symlink changed target, Kbuild follows the link and compares the
++    # target's mtime, so touch the target when it lives inside the workspace.
++    dest_root = os.path.realpath(args.dest)
++
++    for rel in changed_symlinks:
++        target = os.path.realpath(os.path.join(args.dest, rel))
++
++        try:
++            inside = os.path.commonpath([dest_root, target]) == dest_root
++        except ValueError:
++            inside = False
++
++        if inside and os.path.isfile(target):
++            os.utime(target, None)
++
++    write_manifest(new_entries, args.workspace_manifest)
++
++    print(f"kernel-cache: synced {updated} updated, {removed} removed, {len(new_entries)} total")
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    subparsers = parser.add_subparsers(dest="command", required=True)
++
++    manifest_parser = subparsers.add_parser("manifest")
++    manifest_parser.add_argument("source")
++    manifest_parser.add_argument("manifest")
++    manifest_parser.set_defaults(func=cmd_manifest)
++
++    sync_parser = subparsers.add_parser("sync")
++    sync_parser.add_argument("source")
++    sync_parser.add_argument("dest")
++    sync_parser.add_argument("new_manifest")
++    sync_parser.add_argument("workspace_manifest")
++    sync_parser.set_defaults(func=cmd_sync)
++
++    args = parser.parse_args()
++    args.func(args)
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.56.1
+
